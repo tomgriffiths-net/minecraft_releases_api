@@ -2,7 +2,7 @@
 class minecraft_releases_api{
     public static function init():void{
         $defaultSettings = array(
-            "libraryDir" => "mcservers\\library\\vanilla"
+            "libraryDir" => "mcservers" . DIRECTORY_SEPARATOR . "library" . DIRECTORY_SEPARATOR . "vanilla"
         );
 
         foreach($defaultSettings as $settingName => $settingValue){
@@ -43,7 +43,7 @@ class minecraft_releases_api{
             mklog(2, "Failed to read versions list");
             return false;
         }
-        
+
         $url = null;
         foreach($versionsData['versions'] as $versionData){
             if(is_array($versionData) && isset($versionData['id']) && $versionData['id'] === $version){
@@ -66,14 +66,11 @@ class minecraft_releases_api{
             return false;
         }
 
-        $libraryDir = settings::read("libraryDir");
-        if(!is_string($libraryDir)){
-            mklog(2, "Failed to read libraryDir setting");
+        $file = self::libraryPath($version . ".jar");
+        if(!$file){
             return false;
         }
 
-        $file = $libraryDir . "\\" . $version . ".jar";
-        
         if(!downloader::downloadFile($versionData['downloads']['server']['url'], $file)){
             mklog(2, "Failed to download " . $version . ".jar");
             return false;
@@ -90,19 +87,15 @@ class minecraft_releases_api{
             mklog(2, "Unable to verify sha1 for " . $version . ".jar");
         }
 
-        json::writeFile($libraryDir . "\\" . $version . ".json", $versionData);
+        json::writeFile(self::libraryPath($version . ".json"), $versionData);
 
         return $file;
     }
     public static function filePath(string $version, bool $metadata=false, bool $autoDownload=true):string|false{
-        $libraryDir = settings::read("libraryDir");
-        if(!is_string($libraryDir)){
-            mklog(2, "Failed to read libraryDir setting");
+        $file = self::libraryPath($version . ($metadata ? ".json" : ".jar"));
+        if(!$file){
             return false;
         }
-
-        $ext = $metadata ? ".json" : ".jar";
-        $file = $libraryDir . "\\" . $version . $ext;
 
         if(is_file($file)){
             return $file;
@@ -112,7 +105,11 @@ class minecraft_releases_api{
             return false;
         }
 
-        return self::downloadVersion($version);
+        // downloadVersion() returns the jar's path, the metadata is saved next to it.
+        if(!self::downloadVersion($version)){
+            return false;
+        }
+        return is_file($file) ? $file : false;
     }
     public static function listVersions(string $type="release"):array|false{
         if($type !== "snapshot" && $type !== "release"){
@@ -153,6 +150,8 @@ class minecraft_releases_api{
         return $data['javaVersion']['majorVersion'];
     }
     public static function getVersionReleaseTimes(bool $online=true):array|false{
+        $cacheFile = self::libraryPath("versionTimes.json");
+
         if($online){
             $versionsData = json::readFile("https://launchermeta.mojang.com/mc/game/version_manifest.json");
             if(!is_array($versionsData)){
@@ -172,26 +171,20 @@ class minecraft_releases_api{
                 }
             }
 
-            $libraryDir = settings::read('libraryDir');
-            if(is_string($libraryDir)){
-                if(!json::writeFile($libraryDir . "\\versionTimes.json", $times, true)){
+            if($cacheFile){
+                if(!json::writeFile($cacheFile, $times, true)){
                     mklog(2, "Failed to cache minecraft release times");
                 }
-            }
-            else{
-                mklog(2, "Failed to read libraryDir setting");
             }
 
             return $times;
         }
         else{
-            $libraryDir = settings::read('libraryDir');
-            if(!is_string($libraryDir)){
-                mklog(2, "Failed to read libraryDir setting");
+            if(!$cacheFile){
                 return false;
             }
 
-            $times = json::readFile($libraryDir . "\\versionTimes.json");
+            $times = json::readFile($cacheFile);
             if(!is_array($times)){
                 mklog(2, "Failed to read cache for minecraft release times");
                 return false;
@@ -218,5 +211,24 @@ class minecraft_releases_api{
         }
 
         return $times[$v1] <=> $times[$v2];
+    }
+    /**
+     * Builds the path of a file in the library folder, using this platform's separator.
+     *
+     * @return string|false The path, or false if the libraryDir setting can't be read.
+     */
+    private static function libraryPath(string $fileName):string|false{
+        $libraryDir = settings::read("libraryDir");
+        if(!is_string($libraryDir)){
+            mklog(2, "Failed to read libraryDir setting");
+            return false;
+        }
+
+        // A setting saved with Windows backslashes, which Linux would treat as part of the file name.
+        if(PHP_OS_FAMILY !== 'Windows'){
+            $libraryDir = str_replace('\\', '/', $libraryDir);
+        }
+
+        return rtrim($libraryDir, '\\/') . DIRECTORY_SEPARATOR . $fileName;
     }
 }
